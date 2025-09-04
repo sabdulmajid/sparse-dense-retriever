@@ -1,0 +1,69 @@
+Sparse Retrieval BM25 (Jones, K. S. 1976)
+Objective
+Rank documents by how likely they’re relevant to a query, not just whether they contain the words. Give each query term a smart weight so the final score is meaningful.
+Prior practice & limits
+•	Boolean retrieval: exact AND/OR matching → brittle; no rank beyond “matched or not”.
+•	Early TF/IDF: helped, but still ad-hoc; didn’t cleanly use feedback from which docs are relevant; weak handling of term absence (a term not appearing can be informative).
+What’s new & why it helps
+•	Probabilistic model: look at how often a term appears in relevant vs non-relevant docs
+Think in log-odds: “Is this term more common in relevant docs than elsewhere?”
+•	Use simple counts:
+N = total, n = docs with term t, R = relevant docs (for this query), r = relevant docs with t.
+From these you get term weights that boost discriminative terms.
+•	Two key ideas:
+o	Use presence and absence of terms (absence can be evidence).
+o	Assume term independence to keep it simple/usable.
+•	This line leads to 3 intuitive parts:
+o	IDF: rarer terms get higher weight.
+o	TF saturation: saying a word 10X isn’t 10X more relevant (diminishing returns).
+o	Length normalization: long docs don’t win just because they’re long.
+•	Basically, it matches how language behaves (rare, query-specific words are more telling; repetition beyond a point doesn’t add much; long docs need a penalty).
+Evaluation 
+•	Score docs by summing term weights, then compare methods on classic test sets.
+•	Measure with precision–recall curves.
+•	Findings: weighting that uses odds + absence info beats simpler variants; even estimated relevance stats help (though not as much as “oracle”/perfect info).
+ 
+Dense Retrieval DPR (Karpukhin, V., et al. 2020)
+Objective
+Make first-stage retrieval for open-domain QA work purely with dense vectors (learned from question–passage pairs) so it beats BM25 while staying scalable.
+Prior practice & limits 
+•	BM25 / TF-IDF: fast, great when there’s lexical overlap, but misses paraphrases.
+•	Early dense methods existed but:
+o	Assumed heavy pretraining (e.g., ICT in ORQA).
+o	Didn’t clearly outperform BM25 as a first-stage retriever in open-domain QA.
+What’s new & why it helps
+•	Dual-encoder: two BERTs (one for questions, one for passages). Take the [CLS] for each, compare by dot product.
+•	ANN search with FAISS: precompute passage embeddings → index once → billion-scale retrieval at query time.
+•	Training recipe (simple & strong):
+o	NLL / softmax over one positive vs negatives.
+o	In-batch negatives (other questions’ gold passages) for free hard negatives.
+o	Add BM25 hard negatives (near misses) => teaches fine discrimination.
+•	Basically, supervised metric learning aligns questions & their relevant passages in vector space; hard negatives prevent collapse to fuzzy matches.
+Evaluation
+•	Retriever exam: measure Top-k recall (k=20/100) on NQ, TriviaQA, TREC, SQuAD.
+Result: DPR beats BM25 on most sets; hybrid (BM25+DPR) can push recall even higher.
+•	System exam: plug DPR into a standard QA pipeline (re-ranker/reader + span extractor) and measure EM/F1.
+Result: better retrieval => better end-to-end QA.
+•	Practicality: dense index heavier to build than inverted index, but query-time throughput is high with FAISS.
+ 
+Retrieval-Augmented Generation (Lewis, P., et al. 2020)
+Objective
+Let a generator (seq2seq LM) look up evidence at inference time so it can produce grounded answers on knowledge-heavy tasks and let you update knowledge by swapping the index, not retraining the LM.
+Prior practice & limits
+•	Closed-book LMs: memorize facts → hard to update, no provenance, hallucinations
+•	Pipeline retrieve→extract (extractive QA): strong but task-specific and not end-to-end with generators.
+•	Differentiable retrieval (e.g., REALM/ORQA): mostly aimed at extractive QA, not general generative seq2seq.
+What’s new & why it helps
+•	Two end-to-end RAG variants (latent docs marginalized):
+o	RAG-Sequence: pick a doc once; condition the whole output on it.
+o	RAG-Token: allow the chosen doc to change per token; more flexible, more compute.
+•	Retriever: fixed DPR (bi-encoder) + FAISS over dense index of ~21M Wiki chunks
+•	Generator: BART-large; feed query + retrieved passages as input.
+•	Training: minimize NLL while backprop’ing through the query encoder and generator (passage encoder & index fixed for practicality).
+•	Basically, retrieval brings current, targeted evidence; the generator composes it; marginalizing over multiple docs reduces reliance on any single passage.
+Evaluation
+•	Open-domain QA (NQ, TriviaQA, WebQ): Exact Match! RAG-Seq/Token hit SOTA at the time, beating closed-book LMs and standard DPR pipelines.
+•	Knowledge-intensive generation (MS MARCO NLG, Jeopardy QGen): BLEU/ROUGE + human eval, producing more factual/specific/diverse than BART alone.
+•	Fact verification (FEVER): map labels to single tokens; competitive without supervised evidence labels.
+•	Ablations: learned dense > BM25 for most tasks; freezing retriever hurts; hot-swap index (e.g., 2016→2018 Wikipedia) updates world knowledge without retraining.
+
